@@ -1,7 +1,7 @@
 PYTHON := venv/bin/python
 PIP    := venv/bin/pip
 
-.PHONY: install test backtest trade clean
+.PHONY: install test backtest grid trade dry-run creds clean
 
 install: venv
 	$(PIP) install -r requirements.txt
@@ -13,9 +13,9 @@ test:
 	venv/bin/pytest tests/ -v
 
 # Single-param backtest (edit values or override: make backtest THRESHOLD=0.15)
-THRESHOLD ?= 0.20
-PROFIT    ?= 0.50
-STOPLOSS  ?=
+THRESHOLD ?= 0.5
+PROFIT    ?= 0.20
+STOPLOSS  ?= 0.50
 MARKETS   ?= 50
 DAYS      ?= 7
 
@@ -25,14 +25,24 @@ backtest:
 		--profit $(PROFIT) \
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
 		--markets $(MARKETS) \
-		--days $(DAYS)
+		--days $(DAYS) \
+		--verbose
 
 # Full 60-combination grid scan
 grid:
-	$(PYTHON) scripts/backtest.py --markets $(MARKETS) --days $(DAYS)
+	$(PYTHON) scripts/backtest.py --markets $(MARKETS) --days $(DAYS) --verbose
+
+# Paper trade — real prices, no real orders (no .env credentials needed)
+SIZE ?= 100
+dry-run:
+	$(PYTHON) scripts/trade.py \
+		--threshold $(THRESHOLD) \
+		--profit $(PROFIT) \
+		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
+		--size $(SIZE) \
+		--dry-run
 
 # Live trader (requires .env with credentials)
-SIZE ?= 100
 trade:
 	$(PYTHON) scripts/trade.py \
 		--threshold $(THRESHOLD) \

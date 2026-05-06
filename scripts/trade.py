@@ -7,7 +7,8 @@ To generate API credentials from your private key:
   python -c "from src.client import derive_creds; derive_creds()"
 
 Usage:
-  python scripts/trade.py                              # default params
+  python scripts/trade.py --dry-run                   # paper trade, no real orders
+  python scripts/trade.py                              # live trading (real orders)
   python scripts/trade.py --threshold 0.20 --profit 0.50 --stoploss 0.30
   python scripts/trade.py --threshold 0.15 --profit 0.75 --size 50
 """
@@ -30,7 +31,18 @@ def main() -> None:
                         help="Stop-loss fraction, e.g. 0.30 = 30%% (default: None)")
     parser.add_argument("--size", type=float, default=100.0,
                         help="Position size in USDC per trade (default: 100)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Paper trade: use real prices but place no real orders")
     args = parser.parse_args()
+
+    import logging
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-8s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    for noisy in ("httpx", "httpcore", "hpack", "h2"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     params = StrategyParams(
         entry_threshold=args.threshold,
@@ -38,8 +50,7 @@ def main() -> None:
         stop_loss_pct=args.stoploss,
         position_size_usdc=args.size,
     )
-    print(f"Starting live trader: {params}")
-    run_trader(params)
+    run_trader(params, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

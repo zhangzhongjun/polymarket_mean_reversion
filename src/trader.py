@@ -10,7 +10,6 @@ from src.config import StrategyParams
 from src.strategy import check_entry, check_exit, ExitType
 from src.gamma import fetch_btc_5m_markets, parse_market, WINDOW_SECONDS
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 TICK_SIZE = "0.01"
@@ -18,7 +17,7 @@ POLL_INTERVAL_SEC = 10
 
 
 def _find_active_market() -> Optional[dict]:
-    """Return currently active (open) BTC 5m market, or None."""
+    """Return the currently active (open) BTC 5m market, or None."""
     try:
         raw_markets = fetch_btc_5m_markets(limit=10, days_back=1, closed=False)
     except Exception as e:
@@ -30,8 +29,7 @@ def _find_active_market() -> Optional[dict]:
         m = parse_market(raw)
         if m["window_start_ts"] is None:
             continue
-        window_end = m["window_start_ts"] + WINDOW_SECONDS
-        if m["window_start_ts"] <= now <= window_end:
+        if m["window_start_ts"] <= now <= m["window_start_ts"] + WINDOW_SECONDS:
             return m
     return None
 
@@ -77,28 +75,61 @@ def _place_limit_order(
         return None
 
 
-def run_trader(params: StrategyParams) -> None:
+def _print_window_summary(completed_trades: list[dict], params: StrategyParams) -> None:
+    if not completed_trades:
+        log.info("Window summary: no positions entered")
+        return
+    log.info("─" * 60)
+    log.info("WINDOW SUMMARY (dry-run)")
+    total_pnl_usdc = 0.0
+    for t in completed_trades:
+        pnl_usdc = t["pnl_pct"] * params.position_size_usdc
+        total_pnl_usdc += pnl_usdc
+        log.info(
+            f"  {t['label']:4s}  entry={t['entry_price']:.3f}  "
+            f"exit={t['exit_price']:.3f}  "
+            f"pnl={t['pnl_pct']:+.1%} (${pnl_usdc:+.2f})  "
+            f"type={t['exit_type'].value}"
+        )
+    log.info(
+        f"  Total: {len(completed_trades)} trade(s)  "
+        f"net PnL=${total_pnl_usdc:+.2f}  "
+        f"(position size ${params.position_size_usdc:.0f} each)"
+    )
+    log.info("─" * 60)
+
+
+def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
     """
     Continuous live trading loop.
+
+    dry_run=True: polls real prices, logs what would happen, never places orders.
+    dry_run=False: places real limit orders via the authenticated CLOB client.
 
     For each active BTC 5m window:
     - Polls UP and DOWN token prices every POLL_INTERVAL_SEC seconds
     - Enters when price <= params.entry_threshold (one position per token max)
-    - Exits on take profit or stop loss via a new limit sell order
-    - Clears state when the market window closes
+    - Exits on take profit or stop loss
+    - Prints a per-window PnL summary in dry-run mode
     """
-    trading_client = build_trading_client()
     read_client = build_public_client()
+    trading_client = None if dry_run else build_trading_client()
 
+    mode = "DRY-RUN" if dry_run else "LIVE"
     log.info(
-        f"Live trader started | "
+        f"Trader started [{mode}] | "
         f"entry<={params.entry_threshold} | "
         f"profit>={params.profit_target:.0%} | "
-        f"stoploss={params.stop_loss_pct}"
+        f"stoploss={params.stop_loss_pct} | "
+        f"size=${params.position_size_usdc:.0f}"
     )
+    if dry_run:
+        log.info("DRY-RUN: prices are real, but NO orders will be placed")
 
     # token_id → {"entry_price": float, "shares": float, "label": str}
     positions: dict[str, dict] = {}
+    # trades closed within the current window (dry-run summary)
+    window_trades: list[dict] = []
 
     while True:
         market = _find_active_market()
@@ -112,13 +143,37 @@ def run_trader(params: StrategyParams) -> None:
             (market["token_up"],   "UP"),
             (market["token_down"], "DOWN"),
         ]
-        log.info(f"Monitoring market: {market['slug']}")
+        window_start_str = datetime.fromtimestamp(
+            market["window_start_ts"], tz=timezone.utc
+        ).strftime("%H:%M UTC")
+        log.info(f"Monitoring market: {market['slug']}  window={window_start_str}")
+        positions.clear()
+        window_trades.clear()
 
         while True:
             now = datetime.now(timezone.utc).timestamp()
             if now >= window_end:
-                log.info(f"Market closed: {market['slug']}")
+                log.info(f"Market window closed: {market['slug']}")
+                if dry_run:
+                    # Any positions still open at settlement are closed at current price
+                    for token_id, pos in list(positions.items()):
+                        price = _get_midpoint(read_client, token_id)
+                        if price is not None:
+                            pnl = (price - pos["entry_price"]) / pos["entry_price"]
+                            log.info(
+                                f"[DRY-RUN] SETTLE {pos['label']:4s} @ {price:.3f}  "
+                                f"pnl={pnl:+.1%}  (held to expiry)"
+                            )
+                            window_trades.append({
+                                "label": pos["label"],
+                                "entry_price": pos["entry_price"],
+                                "exit_price": price,
+                                "pnl_pct": pnl,
+                                "exit_type": ExitType.RESOLUTION_WIN if pnl > 0 else ExitType.RESOLUTION_LOSE,
+                            })
+                    _print_window_summary(window_trades, params)
                 positions.clear()
+                window_trades.clear()
                 break
 
             for token_id, label in tokens:
@@ -132,15 +187,26 @@ def run_trader(params: StrategyParams) -> None:
                 if token_id not in positions:
                     if check_entry(price, params.entry_threshold):
                         shares = round(params.position_size_usdc / price, 2)
-                        order_id = _place_limit_order(
-                            trading_client, token_id, Side.BUY, price, shares, label
-                        )
-                        if order_id:
+                        if dry_run:
+                            log.info(
+                                f"[DRY-RUN] BUY  {shares:.2f} shares [{label}] @ {price:.3f}  "
+                                f"cost=${price * shares:.2f}"
+                            )
                             positions[token_id] = {
                                 "entry_price": price,
                                 "shares": shares,
                                 "label": label,
                             }
+                        else:
+                            order_id = _place_limit_order(
+                                trading_client, token_id, Side.BUY, price, shares, label
+                            )
+                            if order_id:
+                                positions[token_id] = {
+                                    "entry_price": price,
+                                    "shares": shares,
+                                    "label": label,
+                                }
                 else:
                     pos = positions[token_id]
                     exit_type = check_exit(
@@ -148,15 +214,28 @@ def run_trader(params: StrategyParams) -> None:
                         params.profit_target, params.stop_loss_pct,
                     )
                     if exit_type in (ExitType.TAKE_PROFIT, ExitType.STOP_LOSS):
-                        _place_limit_order(
-                            trading_client, token_id, Side.SELL,
-                            price, pos["shares"], pos["label"]
-                        )
                         pnl = (price - pos["entry_price"]) / pos["entry_price"]
-                        log.info(
-                            f"CLOSE {pos['label']:4s} | {exit_type.value:12s} "
-                            f"@ {price:.3f}  pnl={pnl:+.1%}"
-                        )
+                        if dry_run:
+                            log.info(
+                                f"[DRY-RUN] SELL {pos['shares']:.2f} shares [{pos['label']}] "
+                                f"@ {price:.3f}  pnl={pnl:+.1%}  type={exit_type.value}"
+                            )
+                            window_trades.append({
+                                "label": pos["label"],
+                                "entry_price": pos["entry_price"],
+                                "exit_price": price,
+                                "pnl_pct": pnl,
+                                "exit_type": exit_type,
+                            })
+                        else:
+                            _place_limit_order(
+                                trading_client, token_id, Side.SELL,
+                                price, pos["shares"], pos["label"]
+                            )
+                            log.info(
+                                f"CLOSE {pos['label']:4s} | {exit_type.value:12s} "
+                                f"@ {price:.3f}  pnl={pnl:+.1%}"
+                            )
                         del positions[token_id]
 
             time.sleep(POLL_INTERVAL_SEC)
