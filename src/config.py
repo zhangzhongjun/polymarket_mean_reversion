@@ -1,0 +1,18 @@
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass
+class StrategyParams:
+    entry_threshold: float = 0.20
+    profit_target: float = 0.50
+    stop_loss_pct: Optional[float] = 0.30
+    position_size_usdc: float = 100.0
+
+
+PARAM_GRID = [
+    StrategyParams(entry_threshold=et, profit_target=pt, stop_loss_pct=sl)
+    for et in [0.10, 0.15, 0.20, 0.25, 0.30]
+    for pt in [0.30, 0.50, 0.75, 1.00]
+    for sl in [None, 0.30, 0.50]
+]
