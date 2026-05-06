@@ -1,5 +1,5 @@
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from src.config import StrategyParams
 from src.gamma import fetch_btc_5m_markets, parse_market, fetch_price_history, WINDOW_SECONDS
 from src.strategy import simulate_trade
