@@ -8,6 +8,7 @@ class StrategyParams:
     profit_target: float = 0.50
     stop_loss_pct: Optional[float] = 0.30
     position_size_usdc: float = 100.0
+    max_trades_per_window: Optional[int] = None  # None = unlimited
 
 
 PARAM_GRID = [

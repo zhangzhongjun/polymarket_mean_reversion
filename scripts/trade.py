@@ -31,6 +31,8 @@ def main() -> None:
                         help="Stop-loss fraction, e.g. 0.30 = 30%% (default: None)")
     parser.add_argument("--size", type=float, default=100.0,
                         help="Position size in USDC per trade (default: 100)")
+    parser.add_argument("--max-trades", type=int, default=None,
+                        help="Max entries per 5m window, e.g. 1 = only one side (default: unlimited)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Paper trade: use real prices but place no real orders")
     parser.add_argument("--verbose", action="store_true",
@@ -52,6 +54,7 @@ def main() -> None:
         profit_target=args.profit,
         stop_loss_pct=args.stoploss,
         position_size_usdc=args.size,
+        max_trades_per_window=args.max_trades,
     )
     run_trader(params, dry_run=args.dry_run)
 

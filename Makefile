@@ -33,14 +33,17 @@ grid:
 	$(PYTHON) scripts/backtest.py --markets $(MARKETS) --days $(DAYS) --verbose
 
 # Paper trade — real prices, no real orders (no .env credentials needed)
-SIZE ?= 100
+SIZE      ?= 100
+MAX_TRADES ?=
 dry-run:
 	$(PYTHON) scripts/trade.py \
 		--threshold $(THRESHOLD) \
 		--profit $(PROFIT) \
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
 		--size $(SIZE) \
-		--dry-run
+		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),) \
+		--dry-run \
+		--verbose
 
 # Live trader (requires .env with credentials)
 trade:
@@ -48,7 +51,8 @@ trade:
 		--threshold $(THRESHOLD) \
 		--profit $(PROFIT) \
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
-		--size $(SIZE)
+		--size $(SIZE) \
+		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),)
 
 # Derive CLOB API credentials from PK in .env
 creds:

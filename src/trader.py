@@ -123,12 +123,14 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
     trading_client = None if dry_run else build_trading_client()
 
     mode = "DRY-RUN" if dry_run else "LIVE"
+    max_str = str(params.max_trades_per_window) if params.max_trades_per_window is not None else "∞"
     log.info(
         f"Trader started [{mode}] | "
         f"entry<={params.entry_threshold} | "
         f"profit>={params.profit_target:.0%} | "
         f"stoploss={params.stop_loss_pct} | "
-        f"size=${params.position_size_usdc:.0f}"
+        f"size=${params.position_size_usdc:.0f} | "
+        f"max_trades={max_str}/window"
     )
     if dry_run:
         log.info("DRY-RUN: prices are real, but NO orders will be placed")
@@ -137,6 +139,8 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
     positions: dict[str, dict] = {}
     # trades closed within the current window (dry-run summary)
     window_trades: list[dict] = []
+    # number of entries opened in the current window
+    window_entry_count: int = 0
 
     while True:
         market = _find_active_market()
@@ -163,6 +167,7 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
         )
         positions.clear()
         window_trades.clear()
+        window_entry_count = 0
         tick = 0
 
         while True:
@@ -223,20 +228,32 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                     )
 
                 if token_id not in positions:
-                    if check_entry(price, params.entry_threshold):
+                    at_cap = (
+                        params.max_trades_per_window is not None
+                        and window_entry_count >= params.max_trades_per_window
+                    )
+                    if at_cap:
+                        log.debug(
+                            f"  {label} entry signal @ {price:.3f} ignored — "
+                            f"max_trades={params.max_trades_per_window} reached this window"
+                        )
+                    elif check_entry(price, params.entry_threshold):
                         shares = round(params.position_size_usdc / price, 2)
                         if dry_run:
                             log.info(
                                 f"[DRY-RUN] BUY  {shares:.2f} shares [{label}] @ {price:.3f}  "
                                 f"cost=${price * shares:.2f}  "
                                 f"tp_target={price * (1 + params.profit_target):.3f}  "
-                                f"time_left={secs_left:.0f}s"
+                                f"time_left={secs_left:.0f}s  "
+                                f"trade={window_entry_count + 1}"
+                                + (f"/{params.max_trades_per_window}" if params.max_trades_per_window else "")
                             )
                             positions[token_id] = {
                                 "entry_price": price,
                                 "shares": shares,
                                 "label": label,
                             }
+                            window_entry_count += 1
                         else:
                             order_id = _place_limit_order(
                                 trading_client, token_id, Side.BUY, price, shares, label
@@ -247,6 +264,7 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                                     "shares": shares,
                                     "label": label,
                                 }
+                                window_entry_count += 1
                 else:
                     pos = positions[token_id]
                     exit_type = check_exit(
