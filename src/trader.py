@@ -146,16 +146,25 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
         window_start_str = datetime.fromtimestamp(
             market["window_start_ts"], tz=timezone.utc
         ).strftime("%H:%M UTC")
-        log.info(f"Monitoring market: {market['slug']}  window={window_start_str}")
+        window_end_str = datetime.fromtimestamp(
+            window_end, tz=timezone.utc
+        ).strftime("%H:%M UTC")
+        log.info(
+            f"Monitoring market: {market['slug']}  "
+            f"window={window_start_str}→{window_end_str}  "
+            f"settled={'?' if market['settlement_up_wins'] is None else ('UP' if market['settlement_up_wins'] else 'DOWN')}"
+        )
         positions.clear()
         window_trades.clear()
+        tick = 0
 
         while True:
             now = datetime.now(timezone.utc).timestamp()
+            secs_left = max(0.0, window_end - now)
+
             if now >= window_end:
                 log.info(f"Market window closed: {market['slug']}")
                 if dry_run:
-                    # Any positions still open at settlement are closed at current price
                     for token_id, pos in list(positions.items()):
                         price = _get_midpoint(read_client, token_id)
                         if price is not None:
@@ -176,13 +185,35 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                 window_trades.clear()
                 break
 
+            tick += 1
+            tick_prices: list[str] = []
+
             for token_id, label in tokens:
                 if token_id is None:
                     continue
 
                 price = _get_midpoint(read_client, token_id)
                 if price is None:
+                    log.debug(f"  tick#{tick} {label}: price unavailable")
                     continue
+
+                # Build per-tick status string for debug output
+                if token_id in positions:
+                    pos = positions[token_id]
+                    entry = pos["entry_price"]
+                    tp_price = entry * (1 + params.profit_target)
+                    sl_price = entry * (1 - params.stop_loss_pct) if params.stop_loss_pct else None
+                    sl_str = f"  sl_trigger={sl_price:.3f}" if sl_price else ""
+                    tick_prices.append(
+                        f"{label}={price:.3f} [IN  entry={entry:.3f}  "
+                        f"tp_trigger={tp_price:.3f}{sl_str}  "
+                        f"pnl={((price - entry) / entry):+.1%}]"
+                    )
+                else:
+                    gap = price - params.entry_threshold
+                    tick_prices.append(
+                        f"{label}={price:.3f} [OUT gap={gap:+.3f} to entry≤{params.entry_threshold}]"
+                    )
 
                 if token_id not in positions:
                     if check_entry(price, params.entry_threshold):
@@ -190,7 +221,9 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                         if dry_run:
                             log.info(
                                 f"[DRY-RUN] BUY  {shares:.2f} shares [{label}] @ {price:.3f}  "
-                                f"cost=${price * shares:.2f}"
+                                f"cost=${price * shares:.2f}  "
+                                f"tp_target={price * (1 + params.profit_target):.3f}  "
+                                f"time_left={secs_left:.0f}s"
                             )
                             positions[token_id] = {
                                 "entry_price": price,
@@ -237,5 +270,12 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                                 f"@ {price:.3f}  pnl={pnl:+.1%}"
                             )
                         del positions[token_id]
+
+            if tick_prices:
+                n_open = len(positions)
+                log.debug(
+                    f"tick#{tick:03d}  {secs_left:.0f}s left  "
+                    f"positions={n_open}  |  " + "  |  ".join(tick_prices)
+                )
 
             time.sleep(POLL_INTERVAL_SEC)

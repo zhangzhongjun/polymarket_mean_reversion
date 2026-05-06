@@ -33,11 +33,14 @@ def main() -> None:
                         help="Position size in USDC per trade (default: 100)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Paper trade: use real prices but place no real orders")
+    parser.add_argument("--verbose", action="store_true",
+                        help="Show per-tick price logs (DEBUG level)")
     args = parser.parse_args()
 
     import logging
+    log_level = logging.DEBUG if args.verbose else logging.INFO
     logging.basicConfig(
-        level=logging.INFO,
+        level=log_level,
         format="%(asctime)s %(levelname)-8s %(message)s",
         datefmt="%H:%M:%S",
     )
