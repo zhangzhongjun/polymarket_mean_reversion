@@ -9,6 +9,8 @@ class StrategyParams:
     stop_loss_pct: Optional[float] = 0.30
     position_size_usdc: float = 100.0
     max_trades_per_window: Optional[int] = None  # None = unlimited
+    min_entry_secs: int = 0   # skip entry if fewer than N seconds remain in window
+    min_exit_secs: int = 0    # skip TP/SL exit if fewer than N seconds remain (hold to settlement)
 
 
 PARAM_GRID = [

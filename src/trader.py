@@ -130,7 +130,9 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
         f"profit>={params.profit_target:.0%} | "
         f"stoploss={params.stop_loss_pct} | "
         f"size=${params.position_size_usdc:.0f} | "
-        f"max_trades={max_str}/window"
+        f"max_trades={max_str}/window | "
+        f"min_entry_secs={params.min_entry_secs} | "
+        f"min_exit_secs={params.min_exit_secs}"
     )
     if dry_run:
         log.info("DRY-RUN: prices are real, but NO orders will be placed")
@@ -232,10 +234,16 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                         params.max_trades_per_window is not None
                         and window_entry_count >= params.max_trades_per_window
                     )
+                    too_late = params.min_entry_secs > 0 and secs_left < params.min_entry_secs
                     if at_cap:
                         log.debug(
                             f"  {label} entry signal @ {price:.3f} ignored — "
                             f"max_trades={params.max_trades_per_window} reached this window"
+                        )
+                    elif too_late:
+                        log.debug(
+                            f"  {label} entry blocked — only {secs_left:.0f}s left "
+                            f"(min_entry_secs={params.min_entry_secs})"
                         )
                     elif check_entry(price, params.entry_threshold):
                         shares = round(params.position_size_usdc / price, 2)
@@ -267,6 +275,12 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                                 window_entry_count += 1
                 else:
                     pos = positions[token_id]
+                    if params.min_exit_secs > 0 and secs_left < params.min_exit_secs:
+                        log.debug(
+                            f"  {label} TP/SL check skipped — only {secs_left:.0f}s left "
+                            f"(min_exit_secs={params.min_exit_secs}), holding to settlement"
+                        )
+                        continue
                     exit_type = check_exit(
                         pos["entry_price"], price,
                         params.profit_target, params.stop_loss_pct,

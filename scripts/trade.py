@@ -33,6 +33,10 @@ def main() -> None:
                         help="Position size in USDC per trade (default: 100)")
     parser.add_argument("--max-trades", type=int, default=None,
                         help="Max entries per 5m window, e.g. 1 = only one side (default: unlimited)")
+    parser.add_argument("--min-entry-secs", type=int, default=0,
+                        help="Skip entry if fewer than N seconds remain in window (default: 0)")
+    parser.add_argument("--min-exit-secs", type=int, default=0,
+                        help="Skip TP/SL exit if fewer than N seconds remain, hold to settlement (default: 0)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Paper trade: use real prices but place no real orders")
     parser.add_argument("--verbose", action="store_true",
@@ -55,6 +59,8 @@ def main() -> None:
         stop_loss_pct=args.stoploss,
         position_size_usdc=args.size,
         max_trades_per_window=args.max_trades,
+        min_entry_secs=args.min_entry_secs,
+        min_exit_secs=args.min_exit_secs,
     )
     run_trader(params, dry_run=args.dry_run)
 

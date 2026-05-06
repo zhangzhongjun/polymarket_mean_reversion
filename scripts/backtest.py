@@ -138,6 +138,10 @@ def main() -> None:
     parser.add_argument("--stoploss", type=float, default=None)
     parser.add_argument("--max-trades", type=int, default=None,
                         help="Max entries per 5m window, e.g. 1 = only first token to trigger (default: unlimited)")
+    parser.add_argument("--min-entry-secs", type=int, default=0,
+                        help="Skip entry if fewer than N seconds remain in window (default: 0)")
+    parser.add_argument("--min-exit-secs", type=int, default=0,
+                        help="Skip TP/SL exit if fewer than N seconds remain, hold to settlement (default: 0)")
     parser.add_argument("--verbose", action="store_true",
                         help="Show per-market debug logs and individual trade table")
     args = parser.parse_args()
@@ -158,6 +162,8 @@ def main() -> None:
             profit_target=args.profit if args.profit is not None else 0.50,
             stop_loss_pct=args.stoploss,
             max_trades_per_window=args.max_trades,
+            min_entry_secs=args.min_entry_secs,
+            min_exit_secs=args.min_exit_secs,
         )]
     else:
         grid = [
@@ -166,6 +172,8 @@ def main() -> None:
                 profit_target=p.profit_target,
                 stop_loss_pct=p.stop_loss_pct,
                 max_trades_per_window=args.max_trades,
+                min_entry_secs=args.min_entry_secs,
+                min_exit_secs=args.min_exit_secs,
             )
             for p in PARAM_GRID
         ]

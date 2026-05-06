@@ -31,6 +31,7 @@ def simulate_trade(
     ticks: list[dict],
     params: StrategyParams,
     settlement_win: bool,
+    window_end_ts: Optional[int] = None,  # required to enforce min_entry_secs / min_exit_secs
 ) -> Optional[dict]:
     entry_price: Optional[float] = None
     entry_time: Optional[int] = None
@@ -38,11 +39,23 @@ def simulate_trade(
     for tick in ticks:
         price = float(tick["p"])
         ts = int(tick["t"])
+        secs_left = (window_end_ts - ts) if window_end_ts is not None else None
 
         if entry_price is None:
+            # Skip entry if too little time remains
+            if (secs_left is not None
+                    and params.min_entry_secs > 0
+                    and secs_left < params.min_entry_secs):
+                continue
             if check_entry(price, params.entry_threshold):
                 entry_price = price
                 entry_time = ts
+            continue
+
+        # Skip TP/SL exit if too little time remains — hold to settlement instead
+        if (secs_left is not None
+                and params.min_exit_secs > 0
+                and secs_left < params.min_exit_secs):
             continue
 
         exit_type = check_exit(entry_price, price, params.profit_target, params.stop_loss_pct)

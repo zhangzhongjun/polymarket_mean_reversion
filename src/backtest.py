@@ -80,7 +80,7 @@ def run_backtest(params: StrategyParams, market_limit: int = 200, days_back: int
                 continue
 
             price_range = f"{min(t['p'] for t in ticks):.3f}–{max(t['p'] for t in ticks):.3f}"
-            trade = simulate_trade(ticks, params, settlement_win=token_wins)
+            trade = simulate_trade(ticks, params, settlement_win=token_wins, window_end_ts=end_ts)
 
             if trade is None:
                 log.debug(

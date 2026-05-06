@@ -18,6 +18,9 @@ PROFIT    ?= 0.20
 STOPLOSS  ?= 0.20
 MARKETS   ?= 50
 DAYS      ?= 7
+MAX_TRADES     ?= 1
+MIN_ENTRY_SECS ?=
+MIN_EXIT_SECS  ?=
 
 backtest:
 	$(PYTHON) scripts/backtest.py \
@@ -27,6 +30,8 @@ backtest:
 		--markets $(MARKETS) \
 		--days $(DAYS) \
 		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),) \
+		$(if $(MIN_ENTRY_SECS),--min-entry-secs $(MIN_ENTRY_SECS),) \
+		$(if $(MIN_EXIT_SECS),--min-exit-secs $(MIN_EXIT_SECS),) \
 		--verbose
 
 # Full 60-combination grid scan
@@ -35,7 +40,6 @@ grid:
 
 # Paper trade — real prices, no real orders (no .env credentials needed)
 SIZE      ?= 100
-MAX_TRADES ?= 1
 dry-run:
 	$(PYTHON) scripts/trade.py \
 		--threshold $(THRESHOLD) \
@@ -43,6 +47,8 @@ dry-run:
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
 		--size $(SIZE) \
 		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),) \
+		$(if $(MIN_ENTRY_SECS),--min-entry-secs $(MIN_ENTRY_SECS),) \
+		$(if $(MIN_EXIT_SECS),--min-exit-secs $(MIN_EXIT_SECS),) \
 		--dry-run \
 		--verbose
 
@@ -53,7 +59,9 @@ trade:
 		--profit $(PROFIT) \
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
 		--size $(SIZE) \
-		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),)
+		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),) \
+		$(if $(MIN_ENTRY_SECS),--min-entry-secs $(MIN_ENTRY_SECS),) \
+		$(if $(MIN_EXIT_SECS),--min-exit-secs $(MIN_EXIT_SECS),)
 
 # Derive CLOB API credentials from PK in .env
 creds:
