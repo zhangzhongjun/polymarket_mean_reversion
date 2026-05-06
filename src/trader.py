@@ -8,7 +8,7 @@ from py_clob_client_v2 import OrderArgsV2, PartialCreateOrderOptions
 from src.client import build_trading_client, build_public_client
 from src.config import StrategyParams
 from src.strategy import check_entry, check_exit, ExitType
-from src.gamma import fetch_btc_5m_markets, parse_market, WINDOW_SECONDS
+from src.gamma import parse_market, WINDOW_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -17,21 +17,28 @@ POLL_INTERVAL_SEC = 10
 
 
 def _find_active_market() -> Optional[dict]:
-    """Return the currently active (open) BTC 5m market, or None."""
+    """
+    Fetch the BTC 5m market whose window contains the current time.
+    Window start = now - (now % 300), identical to: windowStart := ts - (ts % 300)
+    """
+    now = int(datetime.now(timezone.utc).timestamp())
+    window_start = now - (now % WINDOW_SECONDS)
+    slug = f"btc-updown-5m-{window_start}"
     try:
-        raw_markets = fetch_btc_5m_markets(limit=10, days_back=1, closed=False)
+        import requests as _requests
+        resp = _requests.get(
+            f"https://gamma-api.polymarket.com/markets/slug/{slug}", timeout=10
+        )
+        if resp.status_code == 404:
+            log.debug(f"No market found for current window: {slug}")
+            return None
+        resp.raise_for_status()
+        market = parse_market(resp.json())
+        log.debug(f"Active market: {slug}")
+        return market
     except Exception as e:
-        log.warning(f"Failed to fetch active markets: {e}")
+        log.warning(f"Failed to fetch active market {slug}: {e}")
         return None
-
-    now = datetime.now(timezone.utc).timestamp()
-    for raw in raw_markets:
-        m = parse_market(raw)
-        if m["window_start_ts"] is None:
-            continue
-        if m["window_start_ts"] <= now <= m["window_start_ts"] + WINDOW_SECONDS:
-            return m
-    return None
 
 
 def _get_midpoint(client: ClobClient, token_id: str) -> Optional[float]:
