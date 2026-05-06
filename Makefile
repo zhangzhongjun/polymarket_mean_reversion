@@ -15,7 +15,7 @@ test:
 # Single-param backtest (edit values or override: make backtest THRESHOLD=0.15)
 THRESHOLD ?= 0.5
 PROFIT    ?= 0.20
-STOPLOSS  ?= 0.50
+STOPLOSS  ?= 0.20
 MARKETS   ?= 50
 DAYS      ?= 7
 
@@ -26,6 +26,7 @@ backtest:
 		$(if $(STOPLOSS),--stoploss $(STOPLOSS),) \
 		--markets $(MARKETS) \
 		--days $(DAYS) \
+		$(if $(MAX_TRADES),--max-trades $(MAX_TRADES),) \
 		--verbose
 
 # Full 60-combination grid scan
@@ -34,7 +35,7 @@ grid:
 
 # Paper trade — real prices, no real orders (no .env credentials needed)
 SIZE      ?= 100
-MAX_TRADES ?=
+MAX_TRADES ?= 1
 dry-run:
 	$(PYTHON) scripts/trade.py \
 		--threshold $(THRESHOLD) \

@@ -56,10 +56,19 @@ def run_backtest(params: StrategyParams, market_limit: int = 200, days_back: int
             f"window={_fmt_ts(start_ts)}  settled={winner}"
         )
 
+        window_entries = 0
         for token_id, token_label, token_wins in [
             (market["token_up"],   "UP",   market["settlement_up_wins"]),
             (market["token_down"], "DOWN", not market["settlement_up_wins"]),
         ]:
+            if (params.max_trades_per_window is not None
+                    and window_entries >= params.max_trades_per_window):
+                log.debug(
+                    f"  {token_label} — skipped "
+                    f"(max_trades={params.max_trades_per_window} reached for this window)"
+                )
+                continue
+
             try:
                 ticks = fetch_price_history(token_id, start_ts, end_ts)
             except Exception as e:
@@ -83,6 +92,7 @@ def run_backtest(params: StrategyParams, market_limit: int = 200, days_back: int
                 trade["token_id"] = token_id
                 trade["token_label"] = token_label
                 trades.append(trade)
+                window_entries += 1
                 log.debug(
                     f"  {token_label} — TRADE  entry={trade['entry_price']:.3f}  "
                     f"exit={trade['exit_price']:.3f}  "

@@ -136,6 +136,8 @@ def main() -> None:
                         help="Single entry threshold (skip grid scan)")
     parser.add_argument("--profit", type=float, default=None)
     parser.add_argument("--stoploss", type=float, default=None)
+    parser.add_argument("--max-trades", type=int, default=None,
+                        help="Max entries per 5m window, e.g. 1 = only first token to trigger (default: unlimited)")
     parser.add_argument("--verbose", action="store_true",
                         help="Show per-market debug logs and individual trade table")
     args = parser.parse_args()
@@ -155,9 +157,18 @@ def main() -> None:
             entry_threshold=args.threshold,
             profit_target=args.profit if args.profit is not None else 0.50,
             stop_loss_pct=args.stoploss,
+            max_trades_per_window=args.max_trades,
         )]
     else:
-        grid = PARAM_GRID
+        grid = [
+            StrategyParams(
+                entry_threshold=p.entry_threshold,
+                profit_target=p.profit_target,
+                stop_loss_pct=p.stop_loss_pct,
+                max_trades_per_window=args.max_trades,
+            )
+            for p in PARAM_GRID
+        ]
 
     print(f"Running backtest: {len(grid)} parameter set(s), "
           f"up to {args.markets} markets each, {args.days} days back.")
