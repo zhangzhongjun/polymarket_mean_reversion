@@ -11,6 +11,7 @@ class StrategyParams:
     max_trades_per_window: Optional[int] = None  # None = unlimited
     min_entry_secs: int = 0   # skip entry if fewer than N seconds remain in window
     min_exit_secs: int = 0    # skip TP/SL exit if fewer than N seconds remain (hold to settlement)
+    use_market_order: bool = False  # True = FOK market order, False = GTC limit order
 
 
 PARAM_GRID = [

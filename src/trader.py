@@ -5,6 +5,7 @@ from typing import Optional
 
 from py_clob_client_v2 import ClobClient, Side, OrderType
 from py_clob_client_v2 import OrderArgsV2, PartialCreateOrderOptions
+from py_clob_client_v2.clob_types import MarketOrderArgsV2
 from src.client import build_trading_client, build_public_client
 from src.config import StrategyParams
 from src.strategy import check_entry, check_exit, ExitType
@@ -74,7 +75,7 @@ def _place_limit_order(
         action = "BUY" if side == Side.BUY else "SELL"
         log.info(
             f"{action:4s} {size_shares:.2f} shares [{label}] @ {price:.3f}  "
-            f"cost=${price * size_shares:.2f}  order={order_id}"
+            f"cost=${price * size_shares:.2f}  order={order_id}  [LIMIT/GTC]"
         )
         return order_id
     except Exception as e:
@@ -82,12 +83,61 @@ def _place_limit_order(
         return None
 
 
-def _print_window_summary(completed_trades: list[dict], params: StrategyParams) -> None:
+def _place_market_order(
+    client: ClobClient,
+    token_id: str,
+    side: Side,
+    amount: float,
+    label: str,
+) -> Optional[str]:
+    """
+    Place a FOK market order.
+    BUY:  amount = USDC to spend
+    SELL: amount = shares to sell
+    """
+    try:
+        resp = client.create_and_post_market_order(
+            order_args=MarketOrderArgsV2(
+                token_id=token_id,
+                side=side,
+                amount=round(amount, 2),
+            ),
+            options=PartialCreateOrderOptions(tick_size=TICK_SIZE),
+        )
+        order_id = resp.get("orderID") or resp.get("order_id") or resp.get("id")
+        action = "BUY" if side == Side.BUY else "SELL"
+        log.info(
+            f"{action:4s} [{label}] amount={amount:.2f}  order={order_id}  [MARKET/FOK]"
+        )
+        return order_id
+    except Exception as e:
+        log.error(f"Market order failed ({side} {token_id[:10]}...): {e}")
+        return None
+
+
+def _place_order(
+    client: ClobClient,
+    token_id: str,
+    side: Side,
+    price: float,
+    size_shares: float,
+    size_usdc: float,
+    label: str,
+    use_market: bool,
+) -> Optional[str]:
+    if use_market:
+        amount = size_usdc if side == Side.BUY else size_shares
+        return _place_market_order(client, token_id, side, amount, label)
+    return _place_limit_order(client, token_id, side, price, size_shares, label)
+
+
+def _print_window_summary(completed_trades: list[dict], params: StrategyParams) -> float:
+    """Print per-window trade summary and return net PnL in USDC."""
     if not completed_trades:
         log.info("Window summary: no positions entered")
-        return
+        return 0.0
     log.info("─" * 60)
-    log.info("WINDOW SUMMARY (dry-run)")
+    log.info("WINDOW SUMMARY")
     total_pnl_usdc = 0.0
     for t in completed_trades:
         pnl_usdc = t["pnl_pct"] * params.position_size_usdc
@@ -104,6 +154,22 @@ def _print_window_summary(completed_trades: list[dict], params: StrategyParams) 
         f"(position size ${params.position_size_usdc:.0f} each)"
     )
     log.info("─" * 60)
+    return total_pnl_usdc
+
+
+def _print_session_summary(
+    session_windows: int,
+    session_trades: int,
+    session_pnl: float,
+) -> None:
+    sign = "+" if session_pnl >= 0 else ""
+    log.info(
+        f"{'━' * 60}\n"
+        f"  SESSION TOTAL  windows={session_windows}  "
+        f"trades={session_trades}  "
+        f"net_pnl={sign}${session_pnl:.2f}\n"
+        f"{'━' * 60}"
+    )
 
 
 def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
@@ -124,6 +190,7 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
 
     mode = "DRY-RUN" if dry_run else "LIVE"
     max_str = str(params.max_trades_per_window) if params.max_trades_per_window is not None else "∞"
+    order_mode = "MARKET/FOK" if params.use_market_order else "LIMIT/GTC"
     log.info(
         f"Trader started [{mode}] | "
         f"entry<={params.entry_threshold} | "
@@ -132,17 +199,22 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
         f"size=${params.position_size_usdc:.0f} | "
         f"max_trades={max_str}/window | "
         f"min_entry_secs={params.min_entry_secs} | "
-        f"min_exit_secs={params.min_exit_secs}"
+        f"min_exit_secs={params.min_exit_secs} | "
+        f"order_type={order_mode}"
     )
     if dry_run:
         log.info("DRY-RUN: prices are real, but NO orders will be placed")
 
     # token_id → {"entry_price": float, "shares": float, "label": str}
     positions: dict[str, dict] = {}
-    # trades closed within the current window (dry-run summary)
+    # trades closed within the current window
     window_trades: list[dict] = []
     # number of entries opened in the current window
     window_entry_count: int = 0
+    # session-level accumulators
+    session_windows: int = 0
+    session_trades: int = 0
+    session_pnl: float = 0.0
 
     while True:
         market = _find_active_market()
@@ -194,7 +266,16 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                                 "pnl_pct": pnl,
                                 "exit_type": ExitType.RESOLUTION_WIN if pnl > 0 else ExitType.RESOLUTION_LOSE,
                             })
-                    _print_window_summary(window_trades, params)
+                    window_pnl = _print_window_summary(window_trades, params)
+                    session_pnl += window_pnl
+                    session_trades += len(window_trades)
+                else:
+                    session_pnl += sum(
+                        t["pnl_pct"] * params.position_size_usdc for t in window_trades
+                    )
+                    session_trades += len(window_trades)
+                session_windows += 1
+                _print_session_summary(session_windows, session_trades, session_pnl)
                 positions.clear()
                 window_trades.clear()
                 break
@@ -263,8 +344,10 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                             }
                             window_entry_count += 1
                         else:
-                            order_id = _place_limit_order(
-                                trading_client, token_id, Side.BUY, price, shares, label
+                            order_id = _place_order(
+                                trading_client, token_id, Side.BUY,
+                                price, shares, params.position_size_usdc, label,
+                                params.use_market_order,
                             )
                             if order_id:
                                 positions[token_id] = {
@@ -300,14 +383,22 @@ def run_trader(params: StrategyParams, dry_run: bool = False) -> None:
                                 "exit_type": exit_type,
                             })
                         else:
-                            _place_limit_order(
+                            _place_order(
                                 trading_client, token_id, Side.SELL,
-                                price, pos["shares"], pos["label"]
+                                price, pos["shares"], pos["shares"] * price, pos["label"],
+                                params.use_market_order,
                             )
                             log.info(
                                 f"CLOSE {pos['label']:4s} | {exit_type.value:12s} "
                                 f"@ {price:.3f}  pnl={pnl:+.1%}"
                             )
+                            window_trades.append({
+                                "label": pos["label"],
+                                "entry_price": pos["entry_price"],
+                                "exit_price": price,
+                                "pnl_pct": pnl,
+                                "exit_type": exit_type,
+                            })
                         del positions[token_id]
 
             if tick_prices:

@@ -2,7 +2,7 @@
 """
 Run the live mean-reversion trader.
 
-Requires a .env file with PK, CLOB_API_KEY, CLOB_SECRET, CLOB_PASS_PHRASE.
+Requires a .env file with PRIVATE_KEY, CLOB_API_KEY, CLOB_SECRET, CLOB_PASS_PHRASE.
 To generate API credentials from your private key:
   python -c "from src.client import derive_creds; derive_creds()"
 
@@ -37,6 +37,8 @@ def main() -> None:
                         help="Skip entry if fewer than N seconds remain in window (default: 0)")
     parser.add_argument("--min-exit-secs", type=int, default=0,
                         help="Skip TP/SL exit if fewer than N seconds remain, hold to settlement (default: 0)")
+    parser.add_argument("--market-order", action="store_true",
+                        help="Use FOK market orders instead of GTC limit orders")
     parser.add_argument("--dry-run", action="store_true",
                         help="Paper trade: use real prices but place no real orders")
     parser.add_argument("--verbose", action="store_true",
@@ -61,6 +63,7 @@ def main() -> None:
         max_trades_per_window=args.max_trades,
         min_entry_secs=args.min_entry_secs,
         min_exit_secs=args.min_exit_secs,
+        use_market_order=args.market_order,
     )
     run_trader(params, dry_run=args.dry_run)
 
